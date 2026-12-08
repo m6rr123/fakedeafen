@@ -1,0 +1,14 @@
+{
+  "name": "fakedeafen",
+  "version": "1.0.0",
+  "description": "Show as deafened to the server while still hearing voice chat.",
+  "private": true,
+  "type": "module",
+  "author": "anonymous",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}
