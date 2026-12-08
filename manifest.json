@@ -1,0 +1,12 @@
+{
+  "name": "fakedeafen",
+  "description": "Show as deafened to the server while still hearing voice chat.",
+  "authors": [
+    {
+      "name": "anonymous"
+    }
+  ],
+  "main": "index.js",
+  "hash": "bfa0df4741213d928c0546ca3320e9bf9a1e28d9135b218335efd6b53ce31aa1",
+  "vendetta": {}
+}
