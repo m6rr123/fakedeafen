@@ -1,13 +1,15 @@
 import { findByProps, findByStoreName } from "@vendetta/metro";
-import { before } from "@vendetta/patcher";
+import { before, instead } from "@vendetta/patcher";
+import { showToast } from "@vendetta/ui/toasts";
 import { logger } from "@vendetta";
 
 const VOICE_STATE_UPDATE_OPCODE = 4;
 
 const GatewayConnectionStore = findByStoreName("GatewayConnectionStore");
-const SelectedChannelStore = findByStoreName("SelectedChannelStore");
 const VoiceActions = findByProps("toggleSelfDeaf");
 
+// pressing Discord's deafen button flips this instead of really deafening
+let fake = false;
 let unpatches: Array<() => boolean> = [];
 let loggedFirstHit = false;
 
@@ -46,7 +48,7 @@ function patchGateway() {
   if (sendOwner) {
     unpatches.push(before("send", sendOwner, (args: any[]) => {
       const [opcode, payload] = args;
-      if (opcode !== VOICE_STATE_UPDATE_OPCODE || !payload || typeof payload !== "object") return;
+      if (!fake || opcode !== VOICE_STATE_UPDATE_OPCODE || !payload || typeof payload !== "object") return;
       args[1] = { ...payload, self_deaf: true, self_mute: true };
       logFirstHit("op 4 via send", args[1]);
     }));
@@ -56,7 +58,7 @@ function patchGateway() {
   if (voiceStateOwner) {
     unpatches.push(before("voiceStateUpdate", voiceStateOwner, (args: any[]) => {
       const [state] = args;
-      if (!state || typeof state !== "object") return;
+      if (!fake || !state || typeof state !== "object") return;
       args[0] = { ...state, selfDeaf: true, selfMute: true };
       logFirstHit("voiceStateUpdate", args[0]);
     }));
@@ -67,27 +69,43 @@ function patchGateway() {
   }
 }
 
-// Forces a fresh op 4 so the server picks up the new state now, not at the next
-// voice state change. Two toggles leave local deafen where it started.
-function resyncVoiceState() {
-  if (!SelectedChannelStore?.getVoiceChannelId?.()) return;
-  if (!VoiceActions?.toggleSelfDeaf) {
-    logger.error("fakedeafen: toggleSelfDeaf not found, change applies on next voice update");
+// Two real toggles net to no local deafen change, so you keep hearing, but each
+// one resends op 4 — the last carries the current `fake` state through the patch.
+// Must get the unpatched toggle: calling the patched one would re-enter here.
+function resendVoiceState(toggle: unknown) {
+  if (typeof toggle !== "function") {
+    logger.error("fakedeafen: toggleSelfDeaf gone, server updates on next voice change");
     return;
   }
-  VoiceActions.toggleSelfDeaf();
-  VoiceActions.toggleSelfDeaf();
+  const owner = findMethodOwner(VoiceActions, "toggleSelfDeaf") ?? VoiceActions;
+  toggle.call(owner);
+  toggle.call(owner);
+}
+
+function patchDeafenButton() {
+  const owner = findMethodOwner(VoiceActions, "toggleSelfDeaf") ?? VoiceActions;
+  if (!owner?.toggleSelfDeaf) throw new Error("fakedeafen: toggleSelfDeaf action not found");
+
+  unpatches.push(instead("toggleSelfDeaf", owner, (_args: any[], orig: unknown) => {
+    fake = !fake;
+    resendVoiceState(orig);
+    showToast?.(`Fake deafen ${fake ? "on" : "off"}`);
+  }));
 }
 
 export default {
   onLoad() {
     patchGateway();
-    resyncVoiceState();
+    patchDeafenButton();
   },
   onUnload() {
-    const wasPatched = unpatches.length > 0;
     unpatches.forEach(unpatch => unpatch());
     unpatches = [];
-    if (wasPatched) resyncVoiceState();
+    if (fake) {
+      fake = false;
+      // patch is gone now, so this is the real toggle
+      const owner = findMethodOwner(VoiceActions, "toggleSelfDeaf") ?? VoiceActions;
+      resendVoiceState(owner?.toggleSelfDeaf);
+    }
   },
 };
