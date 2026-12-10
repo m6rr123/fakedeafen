@@ -8,10 +8,14 @@ const VOICE_STATE_UPDATE_OPCODE = 4;
 const GatewayConnectionStore = findByStoreName("GatewayConnectionStore");
 const VoiceActions = findByProps("toggleSelfDeaf");
 
+const DOUBLE_TAP_MS = 350; // a second deafen press within this window means real deafen
+
 // pressing Discord's deafen button flips this instead of really deafening
 let fake = false;
 let unpatches: Array<() => boolean> = [];
 let loggedFirstHit = false;
+let taps = 0;
+let tapTimer: ReturnType<typeof setTimeout> | null = null;
 
 // desktop keeps methods on the prototype, iOS builds have them as own instance
 // properties, so patch wherever the chain actually defines the function
@@ -86,10 +90,24 @@ function patchDeafenButton() {
   const owner = findMethodOwner(VoiceActions, "toggleSelfDeaf") ?? VoiceActions;
   if (!owner?.toggleSelfDeaf) throw new Error("fakedeafen: toggleSelfDeaf action not found");
 
+  // swallow the press and wait out the window: one tap = fake, two taps = real
   unpatches.push(instead("toggleSelfDeaf", owner, (_args: any[], orig: unknown) => {
-    fake = !fake;
-    resendVoiceState(orig);
-    showToast?.(`Fake deafen ${fake ? "on" : "off"}`);
+    taps++;
+    if (tapTimer != null) return;
+    tapTimer = setTimeout(() => {
+      const count = taps;
+      taps = 0;
+      tapTimer = null;
+      if (count >= 2) {
+        fake = false; // real deafen reports the true state, so the gateway patch stays out
+        if (typeof orig === "function") (orig as () => void)();
+        showToast?.("Real deafen");
+      } else {
+        fake = !fake;
+        resendVoiceState(orig);
+        showToast?.(`Fake deafen ${fake ? "on" : "off"}`);
+      }
+    }, DOUBLE_TAP_MS);
   }));
 }
 
@@ -99,6 +117,11 @@ export default {
     patchDeafenButton();
   },
   onUnload() {
+    if (tapTimer != null) {
+      clearTimeout(tapTimer);
+      tapTimer = null;
+    }
+    taps = 0;
     unpatches.forEach(unpatch => unpatch());
     unpatches = [];
     if (fake) {
